@@ -25,7 +25,6 @@ namespace WorkSceneGroups {
     // Only these members match the current filters and can be selected.
     rows: Location[];
     connected: number;
-    autoExpand: boolean;
   };
 
   export function build(data: Data, filters: Filters = {}): Group[] {
@@ -133,15 +132,7 @@ namespace WorkSceneGroups {
       const connected = new Set(
         rows.flatMap((l) => [...(windows.get(l.id) ?? [])]),
       ).size;
-      const autoExpand =
-        rows[0].checkout?.kind === "worktree" ||
-        (!!query &&
-          rows.some(
-            (l) =>
-              l.checkout?.kind === "worktree" &&
-              l.checkout.branch.toLocaleLowerCase().includes(query),
-          ));
-      groups.push({ id, main, all, rows, connected, autoExpand });
+      groups.push({ id, main, all, rows, connected });
     }
     return groups.sort(
       (a, b) =>

@@ -150,10 +150,7 @@ try {
   assert.equal((await snapshot()).sessions.length, 0);
   mark("No extension starts with unknown session state");
   await page.screenshot({ path: path.join(work, "first-run.png") });
-  await page
-    .getByRole("button", { name: "＋ 添加目录", exact: true })
-    .first()
-    .click();
+  await page.locator("#add-location").click();
   await page.locator("#loc-path").fill(repo);
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await wait(

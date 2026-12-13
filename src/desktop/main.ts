@@ -17,6 +17,7 @@ import { Store } from "../core/persistence";
 import { Environment, location } from "../core/domain";
 import { scanLocalRoots, Discovery } from "../integrations/discovery";
 import { checkoutStatus } from "../integrations/checkoutStatus";
+import { recentCommits } from "../integrations/recentCommits";
 import { LocalSync } from "./localSync";
 import { startBridge } from "../integrations/bridge";
 import { vscodeCLI, openLocationArguments } from "../integrations/vscode";
@@ -55,7 +56,13 @@ else
           minWidth: 1000,
           minHeight: 700,
           title: "WorkScene",
-          backgroundColor: "#f7f8fa",
+          backgroundColor: "#ffffff",
+          ...(process.platform === "darwin"
+            ? {
+                titleBarStyle: "hiddenInset" as const,
+                trafficLightPosition: { x: 16, y: 19 },
+              }
+            : {}),
           webPreferences: {
             preload: path.join(__dirname, "preload.js"),
             contextIsolation: true,
@@ -165,7 +172,11 @@ else
               throw new Error("仅支持本机位置");
             if (action === "checkoutStatus") {
               if (!item.checkout) throw new Error("未识别 Git 仓库");
-              return checkoutStatus(item.path);
+              const [status, commits] = await Promise.all([
+                checkoutStatus(item.path),
+                recentCommits(item.path).catch(() => null),
+              ]);
+              return { ...status, commits };
             }
             shell.showItemInFolder(item.path);
             return true;

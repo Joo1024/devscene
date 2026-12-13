@@ -11,102 +11,127 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <aside class="sidebar">
-      <div class="brand">
-        <span class="brand-icon">W</span>
-        <div>WorkScene<small>你的开发现场</small></div>
-      </div>
-      <div class="nav-label">工作空间</div>
+    <aside class="sidebar" id="sidebar" aria-label="工作空间">
+      <div class="sidebar-titlebar"></div>
+      <div class="brand" data-icon="layers">WorkScene</div>
       <nav>
-        <button data-view="locations" class="active">
-          ▦ <span>全部仓库</span><i id="nav-count">0</i></button
-        ><button data-view="worktrees">
-          ⑂ <span>全部 Worktree</span><i id="nav-worktrees">0</i></button
-        ><button data-view="sessions">
-          ▣ <span>已连接窗口</span><i id="nav-sessions">0</i>
+        <button data-view="locations" data-icon="library">
+          <span>全部仓库</span><i id="location-count">0</i>
+        </button>
+        <button data-view="worktrees" data-icon="branch">
+          <span>全部 Worktree</span><i id="worktree-count">0</i>
+        </button>
+        <button data-view="sessions" data-icon="window">
+          <span>已连接窗口</span><i id="window-count">0</i>
         </button>
       </nav>
+      <div class="nav-label">
+        本机目录
+        <button
+          class="icon-button"
+          id="add-location"
+          title="添加目录"
+          aria-label="添加目录"
+          data-icon="plus"
+        ></button>
+      </div>
       <div id="directories"></div>
-      <div class="nav-label workset-label">
-        工作集 <button id="new-workset" title="新建工作集">＋</button>
+      <div id="repositories" aria-label="仓库和目录"></div>
+      <div class="nav-label">
+        工作集
+        <button
+          class="icon-button"
+          id="new-workset"
+          title="新建工作集"
+          aria-label="新建工作集"
+          data-icon="plus"
+        ></button>
       </div>
       <div id="worksets"></div>
       <div class="sidebar-bottom">
-        <button data-view="environments">◎ 环境与扫描</button
-        ><button data-view="setup">⌁ 接入与诊断</button>
-        <div class="local-note">
-          <span class="dot"></span> 本地优先 · 数据留在你的设备
-        </div>
+        <button data-view="environments" data-icon="sliders">环境与扫描</button>
+        <button data-view="setup" data-icon="plug">接入与诊断</button>
       </div>
     </aside>
-    <main>
-      <header>
-        <div class="breadcrumb">
-          工作空间 <span>/</span> <b id="breadcrumb">全部仓库</b>
-        </div>
-        <div class="header-actions">
-          <button id="export">导出配置</button><button id="import">导入</button>
-        </div>
+    <button
+      class="icon-button"
+      id="sidebar-toggle"
+      data-icon="sidebar"
+      aria-label="切换侧栏"
+      title="切换侧栏"
+      aria-controls="sidebar"
+      aria-expanded="true"
+    ></button>
+    <main class="workspace">
+      <header class="commandbar">
+        <h1 id="title">WorkScene</h1>
+        <span id="subtitle"></span>
+        <button id="edit-workset" hidden>编辑工作集</button>
+        <section class="toolbar" id="toolbar">
+          <label class="select-filter">
+            <select id="environment-filter" aria-label="环境筛选">
+              <option value="">全部环境</option>
+            </select>
+          </label>
+          <label class="select-filter">
+            <select id="session-filter" aria-label="会话状态筛选">
+              <option value="">全部会话</option>
+              <option value="connected">已连接窗口</option>
+              <option value="unknown">未检测到会话</option>
+            </select>
+          </label>
+          <label class="search" data-icon="search">
+            <input
+              type="search"
+              id="search"
+              placeholder="搜索仓库、分支、路径"
+              aria-label="搜索仓库、分支、路径或工作集"
+              spellcheck="false"
+            />
+            <kbd id="shortcut">⌘K</kbd>
+          </label>
+          <button
+            class="icon-button"
+            id="rescan"
+            data-icon="refresh"
+            aria-label="刷新"
+            title="刷新所选环境"
+          ></button>
+        </section>
+        <section id="config-actions" hidden>
+          <button id="export" data-icon="export">导出配置</button>
+          <button id="import" data-icon="import">导入</button>
+        </section>
       </header>
-      <section class="heading">
-        <div>
-          <div class="eyebrow">PICK UP WHERE YOU LEFT OFF</div>
-          <h1 id="title">回到你的工作现场</h1>
-          <p id="subtitle">发现散落的代码目录，把正在做的事放在一起。</p>
-        </div>
-        <button class="primary" id="add-location">＋ 添加目录</button>
-      </section>
-      <section class="stats">
-        <div>
-          <span>Git 仓库</span><strong id="location-count">0</strong
-          ><small>按仓库合并</small>
-        </div>
-        <div>
-          <span>已连接的 VS Code 窗口</span><strong id="window-count">0</strong
-          ><small id="connection-note">尚未检测到有效会话</small>
-        </div>
-        <div>
-          <span>关联 Worktree</span><strong id="worktree-count">0</strong
-          ><small>不含主工作区</small>
-        </div>
-      </section>
-      <div id="notice" class="notice" role="status" hidden></div>
-      <section class="toolbar" id="toolbar">
-        <label class="search"
-          >⌕
-          <input
-            id="search"
-            placeholder="搜索目录、路径、分支或工作集…"
-            aria-label="搜索位置" /></label
-        ><select id="environment-filter" aria-label="环境筛选">
-          <option value="">全部环境</option></select
-        ><select id="session-filter" aria-label="会话状态筛选">
-          <option value="">全部会话状态</option>
-          <option value="connected">已连接窗口</option>
-          <option value="unknown">尚未检测到会话</option></select
-        ><button id="rescan">↻ 扫描</button>
-      </section>
       <div class="content" id="content"></div>
-      <footer>
-        <span id="footer-status">仅统计已接入扩展的 VS Code 稳定版窗口</span
-        ><span>WorkScene · 0.1.1</span>
-      </footer>
     </main>
+    <footer>
+      <div id="context"></div>
+      <span id="footer-status" role="status"></span>
+      <span id="list-summary"></span>
+    </footer>
     <dialog id="editor">
       <form id="editor-form">
         <div class="dialog-heading">
           <h2 id="editor-title"></h2>
-          <button type="button" id="close-dialog" aria-label="关闭">×</button>
+          <button
+            type="button"
+            class="icon-button"
+            id="close-dialog"
+            aria-label="关闭"
+            data-icon="close"
+          ></button>
         </div>
         <div id="editor-body"></div>
-        <div class="dialog-actions">
-          <button type="button" id="cancel-dialog">取消</button
-          ><button class="primary" type="submit">保存</button>
-        </div>
         <p id="form-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-dialog">取消</button>
+          <button class="primary" type="submit">保存</button>
+        </div>
       </form>
     </dialog>
     <script src="groups.js"></script>
+    <script src="symbols.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

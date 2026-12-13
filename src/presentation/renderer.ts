@@ -20,22 +20,45 @@ const escapeHTML = (value: unknown) =>
   );
 const call = (action: string, payload?: unknown) =>
   window.workscene.call(action, payload);
+const icon = SymbolsUI.icon;
+const mac = navigator.platform.startsWith("Mac");
+document.body.classList.toggle("mac", mac);
+if (!mac) $("shortcut").textContent = "Ctrl K";
+for (const el of document.querySelectorAll<HTMLElement>("[data-icon]")) {
+  el.insertAdjacentHTML(
+    "afterbegin",
+    icon(el.dataset.icon as Parameters<typeof icon>[0]),
+  );
+}
+$("sidebar-toggle").onclick = () => {
+  const collapsed = document.body.classList.toggle("collapsed");
+  $("sidebar").hidden = collapsed;
+  $("sidebar-toggle").setAttribute("aria-expanded", String(!collapsed));
+};
 let data: Snapshot;
 let view = "locations";
 let worksetId = "";
-let selected = "";
+let selected = localStorage.getItem("last-location") ?? "";
 let directory = "";
-const expanded = new Set<string>(
-  JSON.parse(localStorage.getItem("expanded") ?? "[]"),
-);
 let refreshing = false;
 let submitEditor: (() => Promise<void>) | undefined;
 const time = (n?: number) =>
-  n ? new Date(n).toLocaleString() : "尚未成功扫描";
+  n ? new Date(n).toLocaleString("zh-CN", { hour12: false }) : "尚未成功扫描";
+
+let noticeTimer: number | undefined;
 function notice(message: string, error = false) {
-  $("notice").hidden = false;
-  $("notice").textContent = message;
-  $("notice").className = `notice${error ? " error" : ""}`;
+  clearNotice();
+  const el = $("footer-status");
+  el.classList.toggle("error", error);
+  el.textContent = el.title = message;
+  noticeTimer = window.setTimeout(clearNotice, error ? 12000 : 5000);
+}
+function clearNotice() {
+  window.clearTimeout(noticeTimer);
+  noticeTimer = undefined;
+  const el = $("footer-status");
+  el.classList.remove("error");
+  el.textContent = el.title = "";
 }
 async function run(action: () => Promise<void>) {
   try {
@@ -61,14 +84,14 @@ function badge(text: string, kind = "") {
   return `<span class="badge ${kind}">${escapeHTML(text)}</span>`;
 }
 function navigate(next: string, ws = "", root = "") {
-  $("notice").hidden = true;
+  clearNotice();
   directory = root;
   ($("search") as HTMLInputElement).value = "";
   ($("environment-filter") as HTMLSelectElement).value = root
     ? localEnv().id
     : "";
   ($("session-filter") as HTMLSelectElement).value = "";
-  window.scrollTo(0, 0);
+  $("content").scrollTop = 0;
   view = next;
   worksetId = ws;
   render();
@@ -95,64 +118,47 @@ function render() {
   ).length;
   renderDirectories(groups);
   $("location-count").textContent = String(count);
+  $("worktree-count").textContent = String(trees);
   $("window-count").textContent = String(data.sessions.length);
-  $("nav-worktrees").textContent = $("worktree-count").textContent =
-    String(trees);
-  $("nav-count").textContent = String(count);
-  $("nav-sessions").textContent = String(data.sessions.length);
-  $("connection-note").textContent = data.sessions.length
-    ? "仅包括已接入扩展的窗口"
-    : "尚未检测到有效会话";
-  document
-    .querySelectorAll("[data-view]")
-    .forEach((el) =>
-      el.classList.toggle(
-        "active",
-        (el as HTMLElement).dataset.view === view && !worksetId && !directory,
-      ),
+  for (const el of document.querySelectorAll<HTMLElement>(
+    ".sidebar [data-view]",
+  )) {
+    el.classList.toggle(
+      "active",
+      el.dataset.view === view && !worksetId && !directory,
     );
-  $("worksets").innerHTML = data.worksets.length
-    ? data.worksets
-        .map(
-          (w) =>
-            `<button class="workset-button ${worksetId === w.id ? "active" : ""}" data-ws="${escapeHTML(w.id)}">◈ <span>${escapeHTML(w.name)}</span><i>${w.locationIds.length}</i></button>`,
-        )
-        .join("")
-    : '<p class="hint">还没有工作集。<br>先浏览位置，随时开始组织。</p>';
-  const titles: Record<string, string> = {
-    locations: worksetId
-      ? (data.worksets.find((w) => w.id === worksetId)?.name ?? "工作集")
-      : directory
-        ? directory.split("/").pop() || "/"
-        : "全部仓库",
-    worktrees: "全部 Worktree",
-    sessions: "已连接的 VS Code 窗口",
-    environments: "环境与扫描",
-    setup: "让工作现场连接起来",
-  };
-  $("title").textContent = titles[view];
-  $("breadcrumb").textContent = titles[view];
-  $("subtitle").textContent =
-    view === "sessions"
-      ? "每个有效扩展实例对应一个窗口，多根工作区只计一次。"
-      : view === "environments"
-        ? "明确扫描范围，显式关联 SSH 别名。离线时保留最后成功发现。"
-        : view === "setup"
-          ? "几步完成接入。目录发现与窗口上报相互独立。"
-          : "发现散落的代码目录，把正在做的事放在一起。";
-  document.body.classList.toggle(
-    "browsing",
-    view === "locations" || view === "worktrees",
-  );
-  $("toolbar").hidden = view !== "locations" && view !== "worktrees";
-  ($("rescan") as HTMLButtonElement).disabled = data.scanning.length > 0;
-  $("rescan").textContent = data.scanning.length ? "刷新中…" : "↻ 刷新";
-  if (!$("toolbar").hidden) renderLocations();
-  else if (view === "sessions") renderSessions();
-  else if (view === "environments") renderEnvironments();
-  else renderSetup();
+  }
+  $("worksets").innerHTML = data.worksets
+    .map(
+      (w) =>
+        `<button class="${worksetId === w.id ? "active" : ""}" data-ws="${escapeHTML(w.id)}" title="${escapeHTML(w.name)}">${icon("layers")}<span>${escapeHTML(w.name)}</span><i>${w.locationIds.length}</i></button>`,
+    )
+    .join("");
+  const browsing = view === "locations" || view === "worktrees";
+  document.body.classList.toggle("browsing", browsing);
+  $("toolbar").hidden = !browsing;
+  $("config-actions").hidden = view !== "setup";
+  $("edit-workset").hidden = !worksetId;
+  ($("rescan") as HTMLButtonElement).disabled = !!data.scanning.length;
+  $("rescan").title = data.scanning.length ? "正在刷新…" : "刷新所选环境";
+  if (browsing) renderLocations();
+  else {
+    const titles: Record<string, string> = {
+      sessions: "已连接窗口",
+      environments: "环境与扫描",
+      setup: "接入与诊断",
+    };
+    $("title").textContent = $("title").title = titles[view];
+    $("subtitle").textContent = "";
+    $("context").textContent = $("context").title = "WorkScene";
+    $("list-summary").textContent = `${count} 个仓库 · ${trees} 个 Worktree`;
+    renderRepositories(groups);
+    if (view === "sessions") renderSessions();
+    else if (view === "environments") renderEnvironments();
+    else renderSetup();
+  }
   const latest = data.operations.at(-1);
-  if (latest) {
+  if (latest && !noticeTimer) {
     const labels: Record<string, string> = {
       pending: "等待接收",
       accepted: "已接收",
@@ -165,7 +171,7 @@ function render() {
       failed: "失败",
       timeout: "超时",
     };
-    $("footer-status").textContent =
+    $("footer-status").title = $("footer-status").textContent =
       `${labels[latest.state]} · ${latest.message}`;
   }
 }
@@ -182,179 +188,255 @@ function renderDirectories(groups: WorkSceneGroups.Group[]) {
     for (const root of origins) totals.set(root, (totals.get(root) ?? 0) + 1);
   }
   if (directory && !roots.includes(directory)) directory = "";
-  $("directories").innerHTML = !roots.length
-    ? ""
-    : '<div class="nav-label workset-label">本机目录</div>' +
-      roots
-        .map((p, i) => {
-          const count = totals.get(p) ?? 0;
-          return `<button class="workset-button ${p === directory ? "active" : ""}" data-directory="${i}" title="${escapeHTML(p)}">▱ <span>${escapeHTML(p.split("/").pop() || "/")}</span><i>${count}</i></button>`;
-        })
-        .join("");
+  $("directories").innerHTML = roots
+    .map(
+      (path, i) =>
+        `<button class="${directory === path ? "active" : ""}" data-directory="${i}" title="${escapeHTML(path)}">${icon("open")}<span>${escapeHTML(path.split("/").pop() || "/")}</span><i>${totals.get(path) ?? 0}</i></button>`,
+    )
+    .join("");
 }
-function persistExpansion() {
-  localStorage.setItem("expanded", JSON.stringify([...expanded]));
+type Group = WorkSceneGroups.Group;
+const treeCount = (g: Group) =>
+  g.rows.filter((l) => l.checkout?.kind === "worktree").length;
+const repoName = (g: Group) => (g.main ?? g.rows[0]).name;
+function warningFor(item: LocationView) {
+  if (item.exists === false) return "路径缺失";
+  if (item.exists === null) return "存在状态待确认";
+  switch (data.cache[item.environmentId]?.status) {
+    case "offline":
+      return "离线缓存";
+    case "error":
+      return "扫描有错误";
+    case "unknown":
+      return "等待刷新";
+    default:
+      return "";
+  }
+}
+function renderRepositories(groups: Group[], current?: Group) {
+  const list = $("repositories");
+  const before = list.querySelector<HTMLElement>(".active")?.dataset.repo;
+  const top = list.scrollTop;
+  list.innerHTML = groups
+    .map((g) => {
+      const anchor = g.main ?? g.rows[0];
+      const label = repoName(g);
+      const number = treeCount(g);
+      const remote = anchor.environmentId !== localEnv().id;
+      const info = [
+        envName(anchor.environmentId),
+        anchor.path,
+        warningFor(anchor),
+        number ? number + " 个 Worktree" : "",
+      ].filter(Boolean);
+      return `<button data-repo="${escapeHTML(g.id)}" data-first="${g.rows[0].id}" class="${g === current ? "active" : ""}" aria-pressed="${g === current}" title="${escapeHTML(info.join(" · "))}">
+        ${icon(g === current ? "open" : "folder")}<span>${escapeHTML(label)}</span>
+        ${remote ? badge(envName(anchor.environmentId)) : ""}
+        ${g.connected ? icon("window") : ""}
+        ${number ? `<i>${number}</i>` : ""}
+      </button>`;
+    })
+    .join("");
+  list.scrollTop = top;
+  if (before !== current?.id)
+    list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
 }
 function renderLocations() {
   const query = val("search");
-  ($("environment-filter") as HTMLSelectElement).disabled = !!directory;
   const ws = data.worksets.find((w) => w.id === worksetId);
+  const envId = val("environment-filter");
+  ($("environment-filter") as HTMLSelectElement).disabled = !!directory;
   const groups = WorkSceneGroups.build(data, {
     query,
     state: val("session-filter"),
-    environmentId: val("environment-filter"),
+    environmentId: envId,
     root: directory,
     worksetId: ws?.id,
     worktreesOnly: view === "worktrees",
   });
+  // Preserve the specific checkout across scans. On a fresh profile prefer an
+  // active window, then a repo with linked worktrees over a plain directory.
   const current =
-    groups.find((g) => g.rows.some((l) => l.id === selected)) ?? groups[0];
+    groups.find((g) => g.rows.some((l) => l.id === selected)) ??
+    (groups[0]?.connected || query
+      ? groups[0]
+      : (groups.find((g) => treeCount(g)) ?? groups[0]));
   const item = current?.rows.find((l) => l.id === selected) ?? current?.rows[0];
-  selected = item?.id ?? "";
-  const repositories = groups.filter((g) => g.rows[0].checkout).length;
-  const folders = groups.length - repositories;
-  const trees = groups.reduce(
-    (n, g) => n + g.rows.filter((l) => l.checkout?.kind === "worktree").length,
-    0,
-  );
-  const heading = `<div class="list-heading"><span>${repositories} 个仓库 · ${trees} 个 Worktree${folders ? " · " + folders + " 个目录" : ""}</span>${ws ? `<button data-edit-ws="${escapeHTML(ws.id)}">编辑工作集</button>` : directory ? `<span class="path">${escapeHTML(directory)}</span>` : "<span>已连接的窗口优先</span>"}</div>`;
-  if (!current || !item) {
+  renderRepositories(groups, current);
+  const repos = groups.filter((g) => g.rows[0].checkout).length;
+  const folders = groups.length - repos;
+  const trees = groups.reduce((n, g) => n + treeCount(g), 0);
+  const summary = `${repos} 个仓库 · ${trees} 个 Worktree${folders ? " · " + folders + " 个目录" : ""}`;
+  $("list-summary").textContent = data.scanning.length ? "正在刷新…" : summary;
+  const context = item
+    ? [
+        envName(item.environmentId),
+        ws?.name ??
+          (directory.split("/").pop() ||
+            item.discoveryRoots?.[0]?.split("/").pop()),
+        repoName(current),
+      ]
+    : ["WorkScene"];
+  $("context").textContent = $("context").title = context
+    .filter((v, i) => v && v !== context[i - 1])
+    .join("　/　");
+  $("title").textContent = $("title").title = current
+    ? repoName(current)
+    : (ws?.name ?? (view === "worktrees" ? "全部 Worktree" : "全部仓库"));
+  $("subtitle").textContent = item?.checkout
+    ? treeCount(current) + " 个 Worktree"
+    : "";
+  if (!item) {
+    const empty = !data.locations.length;
     $("content").innerHTML =
-      heading +
-      `<div class="empty"><div class="empty-symbol">▧</div><h2>${data.locations.length ? "没有匹配的结果" : "从一个代码目录开始"}</h2><p>${data.locations.length ? "试试其他搜索词或筛选条件。" : "选择仓库或它的上级目录。只查找直接子目录中的仓库，并读取 Git 登记的关联 Worktree。"}</p><button class="primary" data-action="add">＋ 添加目录</button><button data-view="environments">配置扫描范围</button></div>`;
+      `<div class="empty">${icon(empty ? "folder" : "search")}
+      <h2>${empty ? "添加代码目录" : "没有匹配的工作区"}</h2>
+      <p>${empty ? "选择一个仓库，或它的上级目录。只扫描下一级仓库，同时读取已登记的 Worktree。" : "换个搜索词，或回到全部仓库查看。"}</p>
+      <button class="primary" ${empty ? 'data-action="add"' : 'data-view="locations"'}>${empty ? "添加目录" : "回到全部仓库"}</button></div>`;
     return;
   }
-  const previousDetail = document.querySelector<HTMLElement>(".detail");
-  const scroll =
-    previousDetail?.dataset.id === selected ? previousDetail.scrollTop : 0;
-  $("content").innerHTML =
-    heading +
-    `<div class="layout"><div class="location-list">${groups.map((g) => card(g, g === current)).join("")}</div>${detail(item, current)}</div>`;
-  const aside = document.querySelector<HTMLElement>(".detail")!;
-  aside.scrollTop = scroll;
+  const oldDetail = document.querySelector<HTMLElement>(".detail");
+  const detailTop = oldDetail?.dataset.id === item.id ? oldDetail.scrollTop : 0;
+  const oldList = document.querySelector<HTMLElement>(".location-list");
+  const top = oldList?.dataset.group === current.id ? oldList.scrollTop : 0;
+  const moved = oldDetail?.dataset.id !== item.id;
+  selected = item.id;
+  const heading = item.checkout ? "分支与工作区" : "目录";
+  const history =
+    item.checkout && item.environmentId === localEnv().id
+      ? '<section id="history"></section>'
+      : "";
+  const single = current.all.length === 1;
+  $("content").innerHTML = `<section class="branches" aria-label="${heading}">
+      <div class="list-heading"><span>${heading}</span>${item.checkout ? "<span>HEAD</span>" : ""}</div>
+      <div class="location-list" data-group="${escapeHTML(current.id)}">${current.rows.map(branchRow).join("")}</div>
+      ${single ? history : ""}
+    </section>${detail(item, current, single ? "" : history)}`;
+  document.querySelector<HTMLElement>(".detail")!.scrollTop = detailTop;
+  const list = document.querySelector<HTMLElement>(".location-list")!;
+  list.scrollTop = top;
+  if (moved)
+    list.querySelector(".current")?.scrollIntoView({ block: "nearest" });
   if (item.checkout && item.environmentId === localEnv().id)
     void showStatus(item);
 }
-function card(g: WorkSceneGroups.Group, active: boolean) {
-  const anchor = g.main ?? g.rows[0];
-  const trees = g.rows.filter((l) => l.checkout?.kind === "worktree");
-  const open = g.autoExpand || expanded.has(g.id);
-  const cache = data.cache[anchor.environmentId];
-  const label = trees.length
-    ? `${trees.length} 个 Worktree`
-    : (anchor.checkout?.branch ?? "普通目录");
-  return `<article class="location-card ${active ? "selected" : ""}">
-    <button class="repo-header" data-repo="${g.id}" data-first="${g.rows[0].id}" ${trees.length ? `aria-expanded="${open}"` : ""}>
-      <span class="folder-icon">${trees.length ? (open ? "▾" : "▸") : anchor.checkout ? "⑂" : "▱"}</span>
-      <span class="location-main">
-        <span class="card-title"><b>${escapeHTML(anchor.name)}</b>${badge(label, trees.length ? "green" : "")}</span>
-        <span class="path">${escapeHTML(anchor.path)}</span>
-        <span class="tags">
-          ${badge(envName(anchor.environmentId))}
-          ${trees.length && g.main && g.rows.includes(g.main) ? badge(g.main.checkout!.branch) : ""}
-          ${g.connected ? badge(g.connected + " 个已连接窗口", "green") : ""}
-          ${anchor.source === "session" ? badge("扩展发现") : ""}
-          ${anchor.exists === false ? badge("路径缺失", "amber") : ""}
-          ${cache?.status === "offline" ? badge("离线缓存", "amber") : cache?.status === "error" ? badge("扫描有错误", "amber") : cache?.status === "unknown" ? badge("待刷新", "amber") : ""}
-          ${data.worksets
-            .filter((w) => g.rows.some((l) => w.locationIds.includes(l.id)))
-            .map((w) => badge(w.name))
-            .join("")}
-        </span>
-      </span>
-    </button>
-    ${
-      open && trees.length
-        ? `<div class="branches">${g.rows
-            .map(
-              (
-                l,
-              ) => `<button class="branch ${selected === l.id ? "current" : ""}" data-location="${l.id}" title="${escapeHTML(l.path)}">
-      <span class="branch-mark">⑂</span><span class="branch-name">${escapeHTML(l.checkout!.branch)}</span>
-      ${l.checkout!.kind === "main" ? badge("主工作区") : ""}
-      ${sessions(l.id).length ? badge("已连接", "green") : ""}
-    </button>`,
-            )
-            .join("")}</div>`
-        : ""
-    }
-  </article>`;
+function shortHead(l: LocationView) {
+  const head = l.checkout?.head;
+  return head && head !== "(unborn)" ? head.slice(0, 7) : "—";
 }
-
-let statusResult:
-  { id: string; time: number; text: string; date: string } | undefined;
+function branchRow(l: LocationView) {
+  const c = l.checkout;
+  const main = c?.kind === "main";
+  const n = sessions(l.id).length;
+  const name = c?.branch ?? l.name;
+  return `<button class="branch ${selected === l.id ? "current" : ""}" data-location="${l.id}" aria-pressed="${selected === l.id}" title="${escapeHTML(name + " · " + l.path)}">
+    ${icon(!c ? "folder" : main ? "fork" : "branch")}<span class="branch-name">${escapeHTML(name)}</span>
+    ${main ? badge("主工作区") : ""}${n ? badge(n + " 窗口", "green") : ""}
+    ${c ? `<span class="hash" title="${escapeHTML(c.head)}">${escapeHTML(shortHead(l))}</span>` : ""}
+  </button>`;
+}
+type CheckoutInfo = Awaited<
+  ReturnType<typeof import("../integrations/checkoutStatus").checkoutStatus>
+> & {
+  commits: Awaited<
+    ReturnType<typeof import("../integrations/recentCommits").recentCommits>
+  > | null;
+};
+let statusResult: { id: string; time: number; value: CheckoutInfo } | undefined;
+function meta(name: string, value: string, cls = "") {
+  return `<div class="meta"><span>${name}</span><span class="${cls}">${escapeHTML(value)}</span></div>`;
+}
 async function showStatus(item: LocationView) {
   const target = $("git-status");
   const key = item.id + item.checkout!.head;
   if (statusResult?.id !== key || Date.now() - statusResult.time > 15000) {
     try {
-      const status = await call("checkoutStatus", item.id);
+      const value: CheckoutInfo = await call("checkoutStatus", item.id);
       if (!target.isConnected) return;
-      statusResult = {
-        id: key,
-        time: Date.now(),
-        text: status.changed ? status.changed + " 项变更" : "工作区干净",
-        date: status.lastCommit
-          ? new Date(status.lastCommit).toLocaleString()
-          : "尚无提交",
-      };
+      statusResult = { id: key, time: Date.now(), value };
     } catch {
-      target.textContent = "暂时无法读取 Git 状态";
+      if (target.isConnected) {
+        target.textContent = "无法读取 Git 状态";
+        $("history").textContent = "";
+      }
       return;
     }
   }
-  target.innerHTML =
-    meta("本机状态", statusResult.text) + meta("最近提交", statusResult.date);
+  const { changed, lastCommit, commits } = statusResult.value;
+  target.innerHTML = meta(
+    "本地变更",
+    changed ? changed + " 项变更" : "工作区干净",
+    changed ? "changed" : "clean",
+  );
+  const history = $("history");
+  if (commits === null) {
+    history.innerHTML = meta(
+      "最近提交",
+      lastCommit ? time(lastCommit) : "尚无提交",
+    );
+    return;
+  }
+  history.innerHTML =
+    "<h3>最近提交</h3>" +
+    (commits.length
+      ? `<ol>${commits
+          .map((commit) => {
+            const subject = commit.subject || "（无标题）";
+            return `<li title="${escapeHTML(subject + " · " + time(commit.time))}"><span>${escapeHTML(subject)}</span><small>${escapeHTML(commit.id.slice(0, 7))}<time>${new Date(commit.time).toLocaleDateString("zh-CN")}</time></small></li>`;
+          })
+          .join("")}</ol>`
+      : '<p class="hint">尚无提交</p>');
 }
-function meta(name: string, value: string) {
-  return `<div class="meta"><span>${name}</span><span>${escapeHTML(value)}</span></div>`;
-}
-function detail(l: LocationView, group: WorkSceneGroups.Group) {
-  const s = sessions(l.id);
-  const local = l.environmentId === localEnv().id;
+function detail(l: LocationView, group: Group, history: string) {
   const c = l.checkout;
-  const tree = c?.kind === "worktree";
-  const related = group.rows.filter((row) => row.checkout?.kind === "worktree");
+  const local = l.environmentId === localEnv().id;
+  const connected = sessions(l.id);
   const canActivate =
-    s.length === 1 && s[0].capabilities.includes("activateSession");
-  return `<aside class="detail" data-id="${l.id}">
-    <span class="eyebrow">${tree ? "WORKTREE" : c ? "仓库详情" : "目录详情"}</span>
-    <h2>${escapeHTML(tree ? c.branch : l.name)}</h2>
-    ${tree ? `<p>所属仓库 · ${escapeHTML(group.main?.name ?? l.name)}</p>` : ""}
-    <div class="path">${escapeHTML(l.path)}</div>
-    ${meta("环境", envName(l.environmentId))}
-    ${c ? (!tree ? meta("当前分支", c.branch) : "") + meta("HEAD", c.head.slice(0, 12)) : meta("发现来源", l.source === "scan" ? "目录扫描" : l.source === "session" ? "扩展上报" : "用户保留")}
-    ${local && c ? '<div id="git-status" class="hint">读取 Git 状态中…</div>' : ""}
-    ${local && !c && !localEnv().directories?.includes(l.path) ? `<button class="discover" data-discover="${l.id}">识别仓库与 Worktree</button>` : ""}
-    ${canActivate ? `<button class="primary" data-activate="${escapeHTML(s[0].instanceId)}" data-target-location="${l.id}">切换到 VS Code 窗口 ↗</button>` : ""}
-    <button class="${canActivate ? "secondary" : "primary"}" data-open="${l.id}">${!tree && c && !canActivate ? "在新窗口打开主仓库" : "在新窗口打开"} ↗</button>
-    <div class="tools">
-      ${local && c ? `<button data-refresh-repo="${l.id}" ${data.scanning.includes(l.environmentId) ? "disabled" : ""}>刷新仓库</button>` : ""}
-      ${local ? `<button data-reveal="${l.id}">${navigator.platform.startsWith("Mac") ? "在 Finder 中显示" : "显示位置"}</button>` : ""}
-      <button data-copy="${l.id}">复制路径</button>
-    </div>
-    ${
-      !tree && related.length
-        ? `<h3>关联 Worktree · ${related.length}</h3>${related
-            .map((row) => {
-              const windows = sessions(row.id);
-              const single =
-                windows.length === 1 &&
-                windows[0].capabilities.includes("activateSession");
-              const action = single
-                ? `data-activate="${escapeHTML(windows[0].instanceId)}" data-target-location="${row.id}"`
-                : windows.length
-                  ? `data-location="${row.id}"`
-                  : `data-open="${row.id}"`;
-              return `<div class="linked"><button data-location="${row.id}" title="${escapeHTML(row.path)}">${escapeHTML(row.checkout!.branch)}</button><button ${action}>${single ? "切换" : windows.length ? "查看窗口" : "打开"}</button></div>`;
-            })
-            .join("")}`
-        : ""
-    }
-    <h3>${c && !tree ? "主工作区窗口" : "已连接窗口"} · ${s.length}</h3>
-    ${s.length ? s.map((x) => `<div class="session-item"><strong>${escapeHTML(x.workspaceName)}</strong><p>${x.focused ? "● 已知焦点" : "○ 后台或焦点未知"} · ${x.folders.length} 个工作区目录</p><div class="path">实例 ${escapeHTML(x.instanceId.slice(0, 8))}</div>${canActivate ? "" : `<button data-activate="${escapeHTML(x.instanceId)}" data-target-location="${l.id}">${x.capabilities.includes("activateSession") ? "切换到此窗口" : "检查激活能力"}</button>`}</div>`).join("") : '<p class="hint">尚未收到 VS Code 扩展的窗口上报。</p>'}
-    <h3>组织</h3><button data-organize="${l.id}">＋ 加入 / 创建工作集</button>
-  </aside>`;
+    connected.length === 1 &&
+    connected[0].capabilities.includes("activateSession");
+  const kind = c?.kind === "main" ? "主工作区" : c ? "Worktree" : "普通目录";
+  const warning = warningFor(l);
+  const worksets = data.worksets.filter((w) => w.locationIds.includes(l.id));
+  const reveal = mac ? "在 Finder 中显示" : "显示位置";
+  return `<aside class="detail" data-id="${l.id}" aria-label="工作区详情">
+      <div class="type">${icon(!c ? "folder" : c.kind === "main" ? "fork" : "branch")}${kind}
+        ${local && c ? `<button class="icon-button" title="刷新仓库" aria-label="刷新仓库" data-refresh-repo="${l.id}" ${data.scanning.includes(l.environmentId) ? "disabled" : ""}>${icon("refresh")}</button>` : ""}
+      </div>
+      <h2>${escapeHTML(c?.branch ?? l.name)}</h2>
+      <div class="path">${escapeHTML(l.path)}</div>
+      ${warning ? `<p class="changed">${warning}</p>` : ""}
+      <div class="actions">
+        ${local && !c && !localEnv().directories?.includes(l.path) ? `<button data-discover="${l.id}">${icon("branch")}识别仓库与 Worktree</button>` : ""}
+        ${canActivate ? `<button class="primary" data-activate="${escapeHTML(connected[0].instanceId)}" data-target-location="${l.id}">${icon("window")}切换到 VS Code 窗口</button>` : ""}
+        <button class="${canActivate ? "" : "primary"}" data-open="${l.id}" title="用 VS Code 在新窗口打开">${icon("arrow")}${connected.length ? "在新窗口打开" : "用 VS Code 打开"}</button>
+      </div>
+      <div class="tools">
+        ${local ? `<button data-reveal="${l.id}" title="${reveal}">${icon("folder")}${mac ? "Finder" : "显示位置"}</button>` : ""}
+        <button data-copy="${l.id}">${icon("copy")}复制路径</button>
+        <button data-organize="${l.id}" title="加入或创建工作集">${icon("layers")}工作集</button>
+      </div>
+      <div class="facts">
+        ${c ? meta("仓库", repoName(group)) + meta("HEAD", shortHead(l), "hash") : meta("发现来源", l.source === "manual" ? "用户保留" : l.source === "scan" ? "目录扫描" : "扩展上报")}
+        ${!local || !c ? meta("环境", envName(l.environmentId)) : ""}
+        ${local && c ? '<div id="git-status">正在读取 Git 状态…</div>' : ""}
+        ${worksets.length ? meta("工作集", worksets.map((w) => w.name).join("、")) : ""}
+      </div>
+      ${
+        connected.length
+          ? `<h3>已连接窗口 · ${connected.length}</h3>${connected
+              .map(
+                (x) => `<div class="session-item">
+        <strong>${escapeHTML(x.workspaceName)}</strong>
+        <p class="hint">${x.focused ? "已知焦点" : "后台或焦点未知"} · ${x.folders.length} 个目录 · ${escapeHTML(x.instanceId.slice(0, 8))}</p>
+        ${canActivate ? "" : `<button data-activate="${escapeHTML(x.instanceId)}" data-target-location="${l.id}">${x.capabilities.includes("activateSession") ? "切换到此窗口" : "检查激活能力"}</button>`}
+        </div>`,
+              )
+              .join("")}`
+          : ""
+      }
+      ${history}
+      ${!connected.length ? '<p class="hint no-session">尚未收到此位置的 VS Code 窗口上报</p>' : ""}
+    </aside>`;
 }
 function renderSessions() {
   $("content").innerHTML =
@@ -362,17 +444,17 @@ function renderSessions() {
       ? data.sessions
           .map(
             (s) =>
-              `<section class="panel wide-session"><div><h3>${escapeHTML(s.workspaceName)} ${s.focused ? badge("已知焦点", "green") : ""}</h3><p>${s.folders.length} 个工作区目录 · 实例 ${escapeHTML(s.instanceId.slice(0, 8))} · VS Code ${escapeHTML(s.toolVersion)}</p>${s.folders.map((f) => `<div class="path">${escapeHTML(f.uri)}</div>`).join("")}${!s.folders.length ? '<p class="hint">空窗口 · 无目录关联</p>' : ""}${s.unresolved.length ? `<p class="error">${s.unresolved.length} 个 URI 尚未关联环境，请配置 SSH 别名；未识别的远端类型不会自动合并。</p>` : ""}</div><button data-activate="${escapeHTML(s.instanceId)}">切换到此窗口 ↗</button></section>`,
+              `<section class="panel wide-session"><div><h3>${escapeHTML(s.workspaceName)} ${s.focused ? badge("已知焦点", "green") : ""}</h3><p>${s.folders.length} 个工作区目录 · 实例 ${escapeHTML(s.instanceId.slice(0, 8))} · VS Code ${escapeHTML(s.toolVersion)}</p>${s.folders.map((f) => `<div class="path">${escapeHTML(f.uri)}</div>`).join("")}${!s.folders.length ? '<p class="hint">空窗口 · 无目录关联</p>' : ""}${s.unresolved.length ? `<p class="error">${s.unresolved.length} 个 URI 尚未关联环境，请配置 SSH 别名；未识别的远端类型不会自动合并。</p>` : ""}</div><button data-activate="${escapeHTML(s.instanceId)}">切换到此窗口 ${icon("arrow")}</button></section>`,
           )
           .join("")
-      : `<div class="empty"><div class="empty-symbol">▣</div><h2>尚未检测到有效会话</h2><p>安装并加载 WorkScene 扩展后，已连接的 VS Code 稳定版窗口会出现在这里。缺少上报不代表没有打开的窗口。</p><button class="primary" data-view="setup">检查扩展接入</button></div>`) +
+      : `<div class="empty">${icon("window")}<h2>暂无已连接窗口</h2><p>安装并加载 WorkScene 扩展后，已连接的 VS Code 稳定版窗口会出现在这里。缺少上报不代表没有打开的窗口。</p><button class="primary" data-view="setup">检查扩展接入</button></div>`) +
     (data.expiredSessions.length
       ? `<section class="panel"><h3>已过期的会话 · ${data.expiredSessions.length}</h3><p class="hint">这些实例已超过 35 秒未确认，不计入窗口总数，不支持跳转。窗口关闭或扩展重载后旧实例会自动淘汰，工作集保持不变。</p></section>`
       : "");
 }
 function renderEnvironments() {
   $("content").innerHTML =
-    `<div class="list-heading"><span>环境身份与连接别名分开保存</span><button class="primary" data-new-env>＋ 添加 SSH 环境</button></div>` +
+    `<div class="list-heading"><span>环境身份与连接别名分开保存</span><button class="primary" data-new-env>${icon("plus")}添加 SSH 环境</button></div>` +
     data.environments
       .map((e) => {
         const c = data.cache[e.id];
@@ -492,9 +574,9 @@ function addLocation(initial = "") {
   editor(
     "添加目录",
     `<label class="field">所在环境<select id="loc-env">${data.environments.map((e) => `<option value="${escapeHTML(e.id)}" ${e.kind === "local" ? "selected" : ""}>${escapeHTML(e.name)}</option>`).join("")}</select></label>` +
-      field("loc-path", "目录绝对路径", initial) +
-      '<button type="button" id="pick-location">选择本机目录</button>' +
-      '<div id="loc-options"><label class="check"><input type="checkbox" id="loc-sync" checked> 发现仓库并自动同步 Worktree</label><p class="hint">添加仓库时只读取该仓库。添加上级目录时只查找直接子目录中的仓库，跳过子模块。Git 登记的 Worktree 可以位于目录外。</p></div>' +
+      `<div class="picker"><label class="field">目录绝对路径<input id="loc-path" value="${escapeHTML(initial)}" required spellcheck="false"></label>
+      <button type="button" id="pick-location">${icon("folder")}选择本机目录</button></div>` +
+      '<div id="loc-options"><label class="check"><input type="checkbox" id="loc-sync" checked> 发现仓库并自动同步 Worktree</label><p class="hint">选择上级目录时只扫描下一级仓库，跳过子模块。已登记的 Worktree 也会加载，包括目录外的工作区。</p></div>' +
       '<div id="loc-preview" role="status"></div>',
     async () => {
       const environmentId = val("loc-env");
@@ -509,16 +591,9 @@ function addLocation(initial = "") {
       data = await call("snapshot");
       selected = result.id;
       const target = data.locations.find((l) => l.id === selected);
-      if (target?.checkout?.kind === "worktree") {
-        expanded.add(target.environmentId + ":" + target.checkout.repositoryId);
-        persistExpansion();
-      }
+      if (target?.checkout || !sync)
+        localStorage.setItem("last-location", selected);
       navigate("locations", "", sync && !target?.checkout ? result.path : "");
-      if (target?.checkout) {
-        document
-          .querySelector<HTMLElement>(".location-card.selected")
-          ?.scrollIntoView({ block: "nearest" });
-      }
       const errors = sync ? data.cache[environmentId]?.errors.length : 0;
       notice(
         errors
@@ -538,6 +613,7 @@ function addLocation(initial = "") {
     const environmentId = val("loc-env");
     const local = environmentId === localEnv().id;
     $("loc-options").hidden = !local;
+    $("pick-location").hidden = !local;
     $("form-error").textContent = "";
     save.disabled = false;
     if (!local || !($("loc-sync") as HTMLInputElement).checked || !path) {
@@ -576,6 +652,7 @@ function addLocation(initial = "") {
       }
     }, delay);
   }
+  $("loc-path").focus();
   $("loc-path").oninput = () => update(350);
   $("loc-sync").onchange = $("loc-env").onchange = () => update();
   $("pick-location").onclick = () =>
@@ -667,14 +744,12 @@ document.addEventListener("click", (event) => {
   else if (d.ws) navigate("locations", d.ws);
   else if (d.directory !== undefined)
     navigate("locations", "", localEnv().directories?.[Number(d.directory)]);
-  else if (d.repo) {
-    selected = d.first!;
-    if (b.hasAttribute("aria-expanded")) {
-      if (expanded.has(d.repo)) expanded.delete(d.repo);
-      else expanded.add(d.repo);
-      persistExpansion();
-    }
-    renderLocations();
+  else if (d.repo && d.first) {
+    selectLocation(d.first);
+    if (event.detail === 0)
+      document
+        .querySelector<HTMLElement>("[data-repo].active")
+        ?.focus({ preventScroll: true });
   } else if (d.discover)
     addLocation(data.locations.find((l) => l.id === d.discover)?.path);
   else if (d.removeDirectory !== undefined) {
@@ -708,22 +783,10 @@ document.addEventListener("click", (event) => {
         !!errors,
       );
     });
-  else if (d.location) {
-    const l = data.locations.find((item) => item.id === d.location);
-    if (l?.checkout) {
-      expanded.add(l.environmentId + ":" + l.checkout.repositoryId);
-      persistExpansion();
-    }
-    selected = d.location;
-    renderLocations();
-    if (b.closest(".detail"))
-      document
-        .querySelector<HTMLElement>(".branch.current")
-        ?.scrollIntoView({ block: "nearest" });
-  } else if (d.action === "add") addLocation();
+  else if (d.location) selectLocation(d.location, event.detail === 0);
+  else if (d.action === "add") addLocation();
   else if ("newEnv" in d) environmentEditor();
   else if (d.editEnv) environmentEditor(d.editEnv);
-  else if (d.editWs) worksetEditor(d.editWs);
   else if (d.organize) worksetEditor(undefined, d.organize);
   else if (d.scan)
     void run(async () => {
@@ -761,13 +824,41 @@ document.addEventListener("click", (event) => {
       );
     });
 });
+function selectLocation(id: string, focusRow = false) {
+  selected = id;
+  localStorage.setItem("last-location", selected);
+  if ($("toolbar").hidden) navigate("locations");
+  else renderLocations();
+  if (focusRow)
+    document
+      .querySelector<HTMLElement>(".branch.current")
+      ?.focus({ preventScroll: true });
+}
 document.addEventListener("keydown", (event) => {
+  if (($("editor") as HTMLDialogElement).open) return;
   if ((event.metaKey || event.ctrlKey) && event.key === "k") {
     event.preventDefault();
     if ($("toolbar").hidden) navigate("locations");
-    $("search").focus();
+    ($("search") as HTMLInputElement).select();
+    return;
+  }
+  if (
+    $("toolbar").hidden ||
+    event.target instanceof HTMLSelectElement ||
+    !["ArrowUp", "ArrowDown"].includes(event.key)
+  )
+    return;
+  const current = document.querySelector<HTMLElement>(".branch.current");
+  const next =
+    event.key === "ArrowUp"
+      ? current?.previousElementSibling
+      : current?.nextElementSibling;
+  if (next instanceof HTMLElement && next.dataset.location) {
+    event.preventDefault();
+    selectLocation(next.dataset.location, event.target !== $("search"));
   }
 });
+$("edit-workset").onclick = () => worksetEditor(worksetId);
 $("add-location").onclick = () => addLocation();
 $("new-workset").onclick = () => worksetEditor();
 $("search").oninput = renderLocations;

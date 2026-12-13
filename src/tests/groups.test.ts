@@ -116,16 +116,14 @@ test("deduplication preserves membership in both a collection and a separately a
   assert.deepEqual(child.discoveryRoots, [root.path]);
 });
 
-test("branch search expands only matching members without losing their repository", () => {
+test("branch search shows only matching members without losing their repository", () => {
   const { main, a, b, data } = fixture();
   const [group] = build(data, { query: "  CODEX/b " });
   assert.equal(group.main, main);
-  assert.equal(group.autoExpand, true);
   assert.deepEqual(ids(group.all), [main.id, a.id, b.id]);
   assert.deepEqual(ids(group.rows), [b.id]);
   const [byName] = build(data, { query: "project" });
   assert.deepEqual(ids(byName.rows), [main.id, a.id, b.id]);
-  assert.equal(byName.autoExpand, false);
   assert.equal(byName.id, group.id);
   assert.equal(build(data, { query: "/outside/a" })[0].rows[0], a);
   assert.equal(build(data, { query: "nomatch" }).length, 0);
@@ -137,14 +135,12 @@ test("worktree-only and workset views never make filtered-out members actionable
   const [trees] = build(data, { worktreesOnly: true });
   assert.equal(trees.main, main);
   assert.deepEqual(ids(trees.rows), [a.id, b.id]);
-  assert.equal(trees.autoExpand, true);
   assert.deepEqual(ids(build(data, { worksetId: "one" })[0].rows), [b.id]);
   assert.deepEqual(ids(build(data, { query: "focus" })[0].rows), [b.id]);
   data.locations = [b];
   const [standalone] = build(data);
   assert.equal(standalone.main, undefined);
   assert.deepEqual(ids(standalone.rows), [b.id]);
-  assert.equal(standalone.autoExpand, true);
   assert.equal(standalone.id, trees.id);
 });
 
