@@ -10,6 +10,8 @@ export type Environment = {
   target?: string;
   aliases: string[];
   roots: string[];
+  /** Local folders explicitly added for one-level discovery, separate from advanced roots. */
+  directories?: string[];
   depth: number;
   caseSensitive: boolean;
 };
@@ -30,6 +32,7 @@ export type Location = {
   source: "scan" | "manual" | "session";
   exists: boolean | null;
   checkout?: Checkout;
+  discoveryRoots?: string[];
 };
 export type ScanCache = {
   locations: Location[];
@@ -181,6 +184,16 @@ export function validateData(value: unknown): UserData {
     )
       throw new Error("SSH 目标必须是系统 SSH 别名或 user@host");
     for (const root of e.roots) identity(e, root);
+    if (e.directories !== undefined) {
+      if (
+        e.kind !== "local" ||
+        !Array.isArray(e.directories) ||
+        e.directories.length > 1000 ||
+        new Set(e.directories.map((p) => identity(e, p))).size !==
+          e.directories.length
+      )
+        throw new Error("本机目录无效或重复");
+    }
     for (const alias of e.aliases) {
       if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$/.test(alias) || aliases.has(alias))
         throw new Error("SSH 别名必须唯一，不能跨环境自动合并");
@@ -253,6 +266,14 @@ export function validateLocationSnapshot(
     ![true, false, null].includes(l.exists)
   )
     throw new Error("位置缓存无效");
+  if (
+    l.discoveryRoots !== undefined &&
+    (!Array.isArray(l.discoveryRoots) ||
+      l.discoveryRoots.some(
+        (p) => typeof p !== "string" || !path.posix.isAbsolute(p),
+      ))
+  )
+    throw new Error("目录来源无效");
   if (
     l.checkout &&
     (typeof l.checkout.commonDir !== "string" ||

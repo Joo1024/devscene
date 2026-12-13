@@ -161,8 +161,9 @@ try {
     "add location dialog closes",
   );
   await wait(
-    async () => (await snapshot()).locations.length === 1,
-    "manual directory saved",
+    async () =>
+      (await snapshot()).locations.filter((l) => l.checkout).length === 2,
+    "repository and its worktree discovered on add",
   );
   mark("Real desktop form adds a directory");
   const local = (await snapshot()).environments[0];

@@ -6,10 +6,160 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { initialData } from "../core/domain";
-import { scanLocal } from "../integrations/discovery";
+import { scanLocal, scanLocalRoots } from "../integrations/discovery";
 import { Store } from "../core/persistence";
 import { Application } from "../core/application";
 const exec = promisify(execFile);
+
+test("added folders discover direct repositories, preserve ordinary folders, and never descend into grandchildren or symlinks", async (t) => {
+  const base = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "workscene-added-")),
+  );
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const root = path.join(base, "CODE");
+  const repo = path.join(root, "project");
+  const plain = path.join(root, "ordinary");
+  const outside = path.join(base, "outside");
+  for (const directory of [
+    repo,
+    path.join(repo, "nested"),
+    path.join(plain, "too-deep"),
+    path.join(root, ".hidden"),
+    path.join(root, "node_modules"),
+    outside,
+  ])
+    await exec("git", ["init", "-q", directory]);
+  await fs.symlink(outside, path.join(root, "alias"), "dir");
+  const env = { ...initialData().environments[0], depth: 8 };
+  const result = await scanLocalRoots(env, [root, root]);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(
+    result.locations.map((l) => [
+      l.path,
+      l.exists,
+      l.checkout?.kind,
+      l.discoveryRoots,
+    ]),
+    [
+      [root, true, undefined, [root]],
+      [repo, true, "main", [root]],
+    ],
+  );
+  const direct = await scanLocalRoots(env, [repo]);
+  assert.deepEqual(
+    direct.locations.map((l) => l.path),
+    [repo],
+  );
+  const empty = path.join(base, "empty");
+  await fs.mkdir(empty);
+  const fallback = await scanLocalRoots(env, [empty]);
+  assert.deepEqual(fallback.errors, []);
+  assert.equal(fallback.locations.length, 1);
+  assert.equal(fallback.locations[0].exists, true);
+  assert.equal(fallback.locations[0].checkout, undefined);
+  assert.deepEqual(fallback.locations[0].discoveryRoots, [empty]);
+});
+
+test("added roots expand external worktrees, deduplicate overlaps and keep all source roots", async (t) => {
+  const base = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "workscene-added-trees-")),
+  );
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const root = path.join(base, "CODE");
+  const repo = path.join(root, "project");
+  const linked = path.join(base, "external", "project");
+  await exec("git", ["init", "-q", "-b", "main", repo]);
+  await exec("git", [
+    "-C",
+    repo,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "initial",
+  ]);
+  await exec("git", ["-C", repo, "worktree", "add", "-b", "feature", linked]);
+  const env = { ...initialData().environments[0], depth: 0 };
+  for (const roots of [
+    [linked],
+    [root],
+    [root, repo, linked],
+    [linked, repo, root],
+  ]) {
+    const result = await scanLocalRoots(env, roots);
+    assert.deepEqual(result.errors, []);
+    const locations = result.locations.filter((l) => l.checkout);
+    assert.equal(locations.length, 2);
+    const main = locations.find((l) => l.path === repo)!;
+    const wt = locations.find((l) => l.path === linked)!;
+    assert.equal(main.checkout?.kind, "main");
+    assert.equal(wt.checkout?.kind, "worktree");
+    assert.equal(wt.checkout?.branch, "feature");
+    assert.equal(wt.checkout?.repositoryId, main.checkout?.repositoryId);
+    assert.deepEqual(main.discoveryRoots, roots);
+    assert.deepEqual(wt.discoveryRoots, roots);
+  }
+  // A deleted registration is still listed until Git prunes it. A different
+  // repository at the same path must not reappear under the original parent.
+  await fs.rm(linked, { recursive: true });
+  await exec("git", ["init", "-q", linked]);
+  const stale = await scanLocalRoots(env, [root]);
+  assert.ok(stale.errors.length);
+  assert.deepEqual(
+    stale.locations.map((l) => l.path),
+    [root, repo],
+  );
+});
+
+test("explicit submodules are allowed, but never discovered as children of a selected directory", async (t) => {
+  const base = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "workscene-submodule-")),
+  );
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const repo = path.join(base, "superproject");
+  const source = path.join(base, "source");
+  const modules = path.join(repo, "dependencies");
+  const submodule = path.join(modules, "library");
+  await exec("git", ["init", "-q", source]);
+  await exec("git", [
+    "-C",
+    source,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "initial",
+  ]);
+  await exec("git", ["init", "-q", repo]);
+  await exec("git", [
+    "-C",
+    repo,
+    "-c",
+    "protocol.file.allow=always",
+    "submodule",
+    "add",
+    source,
+    "dependencies/library",
+  ]);
+  const env = initialData().environments[0];
+  const added = await scanLocalRoots(env, [repo, modules]);
+  assert.deepEqual(added.errors, []);
+  assert.deepEqual(
+    added.locations.map((l) => l.path),
+    [repo, modules],
+  );
+  const explicit = await scanLocalRoots(env, [submodule]);
+  assert.deepEqual(explicit.errors, []);
+  assert.equal(explicit.locations.length, 1);
+  assert.equal(explicit.locations[0].checkout?.root, submodule);
+});
+
 test("real Git: nested repos, same names, external detached worktree, missing registrations and bounded depth", async (t) => {
   const base = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "workscene-git-")),

@@ -100,7 +100,11 @@ try {
   await mkdir(manual);
   await page.evaluate(
     ({ id, cwd }) =>
-      window.workscene.call("addLocation", { environmentId: id, path: cwd }),
+      window.workscene.call("addLocation", {
+        environmentId: id,
+        path: cwd,
+        manualOnly: true,
+      }),
     { id: snapshot.environments[0].id, cwd: manual },
   );
   const after = await page.evaluate(() => window.workscene.call("snapshot"));

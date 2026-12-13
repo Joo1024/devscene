@@ -19,11 +19,14 @@
       <div class="nav-label">工作空间</div>
       <nav>
         <button data-view="locations" class="active">
-          ▦ <span>全部位置</span><i id="nav-count">0</i></button
+          ▦ <span>全部仓库</span><i id="nav-count">0</i></button
+        ><button data-view="worktrees">
+          ⑂ <span>全部 Worktree</span><i id="nav-worktrees">0</i></button
         ><button data-view="sessions">
           ▣ <span>已连接窗口</span><i id="nav-sessions">0</i>
         </button>
       </nav>
+      <div id="directories"></div>
       <div class="nav-label workset-label">
         工作集 <button id="new-workset" title="新建工作集">＋</button>
       </div>
@@ -39,7 +42,7 @@
     <main>
       <header>
         <div class="breadcrumb">
-          工作空间 <span>/</span> <b id="breadcrumb">全部位置</b>
+          工作空间 <span>/</span> <b id="breadcrumb">全部仓库</b>
         </div>
         <div class="header-actions">
           <button id="export">导出配置</button><button id="import">导入</button>
@@ -55,16 +58,16 @@
       </section>
       <section class="stats">
         <div>
-          <span>已知位置</span><strong id="location-count">0</strong
-          ><small>目录与 checkout</small>
+          <span>Git 仓库</span><strong id="location-count">0</strong
+          ><small>按仓库合并</small>
         </div>
         <div>
           <span>已连接的 VS Code 窗口</span><strong id="window-count">0</strong
           ><small id="connection-note">尚未检测到有效会话</small>
         </div>
         <div>
-          <span>工作集</span><strong id="workset-count">0</strong
-          ><small>按工作内容组织</small>
+          <span>关联 Worktree</span><strong id="worktree-count">0</strong
+          ><small>不含主工作区</small>
         </div>
       </section>
       <div id="notice" class="notice" role="status" hidden></div>
@@ -103,6 +106,7 @@
         <p id="form-error" class="error" role="alert"></p>
       </form>
     </dialog>
+    <script src="groups.js"></script>
     <script src="renderer.js"></script>
   </body>
 </html>

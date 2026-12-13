@@ -1,4 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, Menu } from "electron";
+import {
+  clipboard,
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  shell,
+  Menu,
+} from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -7,6 +15,9 @@ import { randomUUID } from "node:crypto";
 import { Application } from "../core/application";
 import { Store } from "../core/persistence";
 import { Environment, location } from "../core/domain";
+import { scanLocalRoots, Discovery } from "../integrations/discovery";
+import { checkoutStatus } from "../integrations/checkoutStatus";
+import { LocalSync } from "./localSync";
 import { startBridge } from "../integrations/bridge";
 import { vscodeCLI, openLocationArguments } from "../integrations/vscode";
 
@@ -32,6 +43,10 @@ else
       }
       const service = new Application(store);
       const bridge = await startBridge(service);
+      const sync = new LocalSync(service);
+      sync.reset();
+      sync.schedule();
+      let preview: { id: string; result: Discovery; time: number } | undefined;
       let window: BrowserWindow;
       function createWindow() {
         window = new BrowserWindow({
@@ -48,6 +63,7 @@ else
             sandbox: true,
           },
         });
+        window.on("focus", () => sync.focus());
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
         window.webContents.on("will-navigate", (event) =>
           event.preventDefault(),
@@ -108,26 +124,107 @@ else
           case "saveEnvironment": {
             const e = payload as Environment;
             service.saveEnvironment({ ...e, id: e.id || randomUUID() });
+            if (e.kind === "local") sync.reset();
             return true;
           }
           case "scan":
             await service.scan(String(payload));
+            if (
+              service
+                .environments()
+                .some((e) => e.id === payload && e.kind === "local")
+            )
+              sync.reset();
             return service.snapshot();
+          case "removeDirectory":
+            await service.removeDirectory(String(payload));
+            sync.reset();
+            return true;
+          case "refreshRepository":
+            await service.refreshRepository(String(payload));
+            sync.reset();
+            return (
+              store.cache[
+                service.environments().find((e) => e.kind === "local")!.id
+              ]?.errors.length ?? 0
+            );
+          case "checkoutStatus":
+          case "reveal":
+          case "copyPath": {
+            const item = service.locations().find((l) => l.id === payload);
+            if (!item) throw new Error("位置不存在");
+            if (action === "copyPath") {
+              clipboard.writeText(item.path);
+              return true;
+            }
+            if (
+              !service
+                .environments()
+                .some((e) => e.id === item.environmentId && e.kind === "local")
+            )
+              throw new Error("仅支持本机位置");
+            if (action === "checkoutStatus") {
+              if (!item.checkout) throw new Error("未识别 Git 仓库");
+              return checkoutStatus(item.path);
+            }
+            shell.showItemInFolder(item.path);
+            return true;
+          }
+          case "previewDirectory":
           case "addLocation": {
             const e = service
               .environments()
               .find((e) => e.id === payload.environmentId);
             if (!e) throw new Error("环境不存在");
+            if (
+              typeof payload.path !== "string" ||
+              !path.posix.isAbsolute(payload.path)
+            )
+              throw new Error("请输入目录的绝对路径");
             const p =
               e.kind === "local"
                 ? await fs.realpath(payload.path)
                 : payload.path;
             if (e.kind === "local" && !(await fs.stat(p)).isDirectory())
               throw new Error("请选择目录");
-            service.addLocation(
-              location(e, p, "manual", e.kind === "local" ? true : null),
+            const item = location(
+              e,
+              p,
+              "manual",
+              e.kind === "local" ? true : null,
             );
-            return true;
+            if (action === "previewDirectory") {
+              if (e.kind !== "local") throw new Error("仅支持预览本机目录");
+              const result = await scanLocalRoots(e, [p]);
+              const checkout = result.locations.find(
+                (l) => l.id === item.id,
+              )?.checkout;
+              preview = { id: item.id, result, time: Date.now() };
+              return {
+                kind: checkout?.kind,
+                branch: checkout?.branch,
+                repositories: new Set(
+                  result.locations.flatMap((l) =>
+                    l.checkout ? [l.checkout.repositoryId] : [],
+                  ),
+                ).size,
+                worktrees: result.locations.filter(
+                  (l) => l.checkout?.kind === "worktree",
+                ).length,
+                errors: result.errors.length,
+                path: p,
+              };
+            }
+            if (e.kind === "local" && !payload.manualOnly) {
+              const found =
+                preview?.id === item.id && Date.now() - preview.time < 15000
+                  ? preview.result
+                  : undefined;
+              preview = undefined;
+              await service.addDirectory(item, found);
+              sync.reset();
+            } else service.addLocation(item);
+            return { id: item.id, path: p };
           }
           case "saveWorkset":
             service.saveWorkset(payload.name, payload.locationIds, payload.id);
@@ -200,6 +297,8 @@ else
             });
             if (confirm.response !== 1) return false;
             service.importOrganization(value);
+            preview = undefined;
+            sync.stop();
             return true;
           }
           case "diagnostics": {
@@ -253,6 +352,7 @@ else
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
       });
       app.on("before-quit", () => {
+        sync.stop();
         void bridge.close();
       });
     })

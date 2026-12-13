@@ -14,6 +14,7 @@
     "package:mac": "npm run package:extension && electron-builder --mac dir zip --publish never",
     "package:linux": "npm run package:extension && electron-builder --linux dir --publish never",
     "check": "npm test && npm run package:extension",
+    "test:directories": "npm run build && node scripts/e2e-directories.mjs",
     "test:e2e": "npm run package:extension && node scripts/e2e.mjs",
     "test:installed": "node scripts/installed-smoke.mjs",
     "format": "prettier --write src scripts docs .github README.md package.json tsconfig.json extension/package.json extension/README.md",

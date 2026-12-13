@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   Environment,
+  identity,
   Location,
   location,
   locationReference,
@@ -11,8 +12,28 @@ import {
   SESSION_TTL,
 } from "./domain";
 import { Store } from "./persistence";
-import { Discovery, scanLocal, scanSSH } from "../integrations/discovery";
+import {
+  Discovery,
+  scanLocal,
+  scanLocalRoots,
+  scanSSH,
+} from "../integrations/discovery";
 import { resolveVSCodeFolder, validateReport } from "../integrations/vscode";
+
+async function discover(e: Environment): Promise<Discovery> {
+  if (e.kind === "ssh") return scanSSH(e);
+  const advanced = await scanLocal(e);
+  if (!e.directories?.length) return advanced;
+  const direct = await scanLocalRoots(e, e.directories);
+  return {
+    locations: [
+      ...new Map(
+        [...advanced.locations, ...direct.locations].map((l) => [l.id, l]),
+      ).values(),
+    ],
+    errors: [...advanced.errors, ...direct.errors],
+  };
+}
 
 export class Application {
   sessions = new Map<string, Session>();
@@ -261,9 +282,94 @@ export class Application {
     op.message = message.slice(0, 1000);
     return op;
   }
+  async addDirectory(l: Location, preview?: Discovery): Promise<void> {
+    const e = this.environments().find((x) => x.id === l.environmentId);
+    if (!e || e.kind !== "local") throw new Error("请选择本机目录");
+    const directories = e.directories ?? [];
+    if (!directories.some((p) => identity(e, p) === l.id)) {
+      this.saveEnvironment({ ...e, directories: [...directories, l.path] });
+    } else if (this.scans.has(e.id)) {
+      throw new Error("正在刷新，请稍后再试");
+    }
+    // The first preview already covers the entire local scope.
+    await this.scan(
+      e.id,
+      preview && !directories.length && !e.roots.length
+        ? async () => preview
+        : undefined,
+    );
+  }
+  async removeDirectory(directory: string): Promise<void> {
+    const e = this.environments().find((x) => x.kind === "local")!;
+    if (!e.directories?.includes(directory)) throw new Error("目录不存在");
+    this.saveEnvironment({
+      ...e,
+      directories: e.directories.filter((p) => p !== directory),
+    });
+    // A different, unavailable root may make the next scan partial. Prune
+    // this origin now so a partial result cannot restore a removed scope.
+    const cache = this.store.cache[e.id];
+    if (cache) {
+      cache.locations = cache.locations.filter((item) => {
+        if (!item.discoveryRoots?.includes(directory)) return true;
+        item.discoveryRoots = item.discoveryRoots.filter(
+          (p) => p !== directory,
+        );
+        return item.discoveryRoots.length > 0;
+      });
+      this.store.saveCache();
+    }
+    await this.scan(e.id);
+  }
+  isScanning(id: string) {
+    return this.scans.has(id);
+  }
+  async refreshRepository(id: string) {
+    const l = this.locations().find((item) => item.id === id);
+    const e = this.environments().find((item) => item.id === l?.environmentId);
+    if (!l?.checkout || e?.kind !== "local") throw new Error("请选择本机仓库");
+    const repositoryId = l.checkout.repositoryId;
+    const previous = this.store.cache[e.id];
+    if (previous.status !== "online") return this.scan(e.id);
+    const members = previous.locations.filter(
+      (item) => item.checkout?.repositoryId === repositoryId,
+    );
+    const root = members.find((item) => item.checkout?.kind === "main") ?? l;
+    const origins = [
+      ...new Set(members.flatMap((item) => item.discoveryRoots ?? [])),
+    ];
+    await this.scan(
+      e.id,
+      async (env) => {
+        const result = await scanLocalRoots(env, [root.path]);
+        if (
+          !result.locations.some(
+            (item) => item.checkout?.repositoryId === repositoryId,
+          )
+        ) {
+          return discover(env);
+        }
+        const refreshed = new Set(result.locations.map((item) => item.id));
+        for (const item of result.locations) item.discoveryRoots = origins;
+        return {
+          locations: [
+            ...previous.locations.filter(
+              (item) =>
+                item.checkout?.repositoryId !== repositoryId &&
+                !refreshed.has(item.id),
+            ),
+            ...result.locations,
+          ],
+          errors: result.errors,
+        };
+      },
+      true,
+    );
+  }
   async scan(
     id: string,
     adapter?: (e: Environment) => Promise<Discovery>,
+    partial = false,
   ): Promise<void> {
     const e = this.environments().find((e) => e.id === id);
     if (!e) throw new Error("环境不存在");
@@ -278,9 +384,7 @@ export class Application {
     try {
       let next: ScanCache;
       try {
-        const found = await (
-          adapter ?? (e.kind === "local" ? scanLocal : scanSSH)
-        )(structuredClone(e));
+        const found = await (adapter ?? discover)(structuredClone(e));
         next = found.errors.length
           ? {
               ...previous,
@@ -295,12 +399,14 @@ export class Application {
               status: "error",
               errors: found.errors,
             }
-          : {
-              locations: found.locations,
-              status: "online",
-              lastSuccess: this.now(),
-              errors: [],
-            };
+          : partial
+            ? { ...previous, locations: found.locations }
+            : {
+                locations: found.locations,
+                status: "online",
+                lastSuccess: this.now(),
+                errors: [],
+              };
       } catch (err) {
         next = {
           ...previous,
