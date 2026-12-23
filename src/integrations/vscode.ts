@@ -61,6 +61,20 @@ export const vscodeCLI = (platform: NodeJS.Platform) =>
   platform === "darwin"
     ? "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
     : "code";
+
+export function vscodeEnvironment(
+  source: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  // VS Code can drop empty values before Git runs. A remaining COUNT with a
+  // missing VALUE_n breaks every Git command, so omit the whole command scope.
+  const env = { ...source };
+  for (const key of Object.keys(env)) {
+    if (/^GIT_CONFIG_(?:COUNT|PARAMETERS|(?:KEY|VALUE)_\d+)$/.test(key))
+      delete env[key];
+  }
+  return env;
+}
+
 export function openLocationArguments(
   environment: Environment,
   directory: string,

@@ -20,7 +20,11 @@ import { checkoutStatus } from "../integrations/checkoutStatus";
 import { recentCommits } from "../integrations/recentCommits";
 import { LocalSync } from "./localSync";
 import { startBridge } from "../integrations/bridge";
-import { vscodeCLI, openLocationArguments } from "../integrations/vscode";
+import {
+  vscodeCLI,
+  vscodeEnvironment,
+  openLocationArguments,
+} from "../integrations/vscode";
 
 const exec = promisify(execFile);
 app.setName("WorkScene");
@@ -109,7 +113,11 @@ else
           },
         ]),
       );
-      const codePath = vscodeCLI(process.platform);
+      const runCode = (args: string[], timeout: number) =>
+        exec(vscodeCLI(process.platform), args, {
+          timeout,
+          env: vscodeEnvironment(process.env),
+        });
       const extensionPath = app.isPackaged
         ? path.join(process.resourcesPath, "workscene-connector.vsix")
         : path.join(__dirname, "../../release/workscene-connector.vsix");
@@ -253,17 +261,14 @@ else
             return service.openLocation(
               String(payload),
               async (target, environment) => {
-                await exec(
-                  codePath,
+                await runCode(
                   openLocationArguments(environment, target.path),
-                  { timeout: 15000 },
+                  15000,
                 );
               },
             );
           case "installExtension":
-            await exec(codePath, ["--install-extension", extensionPath], {
-              timeout: 60000,
-            });
+            await runCode(["--install-extension", extensionPath], 60000);
             return {
               message:
                 "扩展已安装。请在 VS Code 中重新加载已有窗口，并检查左下角 WorkScene 状态。",
@@ -313,13 +318,9 @@ else
             return true;
           }
           case "diagnostics": {
-            const probe = async (command: string, args: string[]) => {
+            const probe = async (result: Promise<{ stdout: string }>) => {
               try {
-                return (
-                  (
-                    await exec(command, args, { timeout: 5000 })
-                  ).stdout.trim() || "可用"
-                );
+                return (await result).stdout.trim() || "可用";
               } catch (err) {
                 return String(err);
               }
@@ -331,9 +332,9 @@ else
               packaged: app.isPackaged,
               protocol: 1,
               bridge: "127.0.0.1（令牌已隐藏）",
-              git: await probe("git", ["--version"]),
-              ssh: await probe("ssh", ["-V"]),
-              code: await probe(codePath, ["--version"]),
+              git: await probe(exec("git", ["--version"], { timeout: 5000 })),
+              ssh: await probe(exec("ssh", ["-V"], { timeout: 5000 })),
+              code: await probe(runCode(["--version"], 5000)),
               extension: extensionPath,
               connectedWindows: service.activeSessions().length,
               warnings: store.warnings,
